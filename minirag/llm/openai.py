@@ -77,6 +77,8 @@ from typing import List
 import numpy as np
 from typing import Union
 
+import httpx
+
 
 @retry(
     stop=stop_after_attempt(3),
@@ -103,8 +105,14 @@ async def openai_complete_if_cache(
         os.environ["OPENAI_API_KEY"] = api_key
     if base_url==None:
         base_url = os.environ["OPENAI_API_BASE"]
-    openai_async_client = (
-        AsyncOpenAI() if base_url is None else AsyncOpenAI(base_url=base_url)
+    openai_async_client = AsyncOpenAI(
+        api_key=os.getenv("OPENAI_API_KEY"),
+        base_url=os.getenv("OPENAI_API_BASE"),
+        http_client=(
+            httpx.AsyncClient(proxy=os.getenv("PROXY_URL"))
+            if os.getenv("OPENAI_USE_PROXY") == "1"
+            else None
+        ),
     )
     kwargs.pop("hashing_kv", None)
     kwargs.pop("keyword_extraction", None)
@@ -169,6 +177,22 @@ async def openai_complete(
     )
 
 
+async def openai_custom_complete(
+    prompt, system_prompt=None, history_messages=[], keyword_extraction=False, **kwargs
+) -> str:
+    keyword_extraction = kwargs.pop("keyword_extraction", None)
+    if keyword_extraction:
+        kwargs["response_format"] = GPTKeywordExtractionFormat
+    return await openai_complete_if_cache(
+        os.getenv("OPENAI_MODEL"),
+        prompt,
+        system_prompt=system_prompt,
+        history_messages=history_messages,
+        **kwargs,
+    )
+
+
+
 async def gpt_4o_complete(
     prompt, system_prompt=None, history_messages=[], keyword_extraction=False, **kwargs
 ) -> str:
@@ -216,11 +240,11 @@ async def nvidia_openai_complete(
     return result
 
 async def openrouter_openai_complete(
-    prompt, 
-    system_prompt=None, 
-    history_messages=[], 
-    keyword_extraction=False, 
-    api_key: str = None, 
+    prompt,
+    system_prompt=None,
+    history_messages=[],
+    keyword_extraction=False,
+    api_key: str = None,
     **kwargs,
 ) -> str:
     if api_key:

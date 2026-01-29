@@ -1,21 +1,35 @@
-[build-system]
-requires = ["setuptools>=45", "wheel"]
-build-backend = "setuptools.build_meta"
-
 [project]
-name = "minirag-hku"
-version = "0.0.2"
-authors = [
-    {name = "Tianyu Fan"},
-]
-description = "MiniRAG: Towards Extremely Simple Retrieval-Augmented Generation"
+name = "minirag"
+version = "0.1.0"
+description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.9"
-classifiers = [
-    "Development Status :: 4 - Beta",
-    "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Intended Audience :: Developers",
-    "Topic :: Software Development :: Libraries :: Python Modules",
+requires-python = ">=3.12"
+dependencies = [
+    "accelerate>=1.12.0",
+    "aiofiles>=25.1.0",
+    "aiohttp>=3.13.3",
+    "configparser>=7.2.0",
+    "graspologic>=3.4.4",
+    "httpx>=0.28.1",
+    "json-repair>=0.55.1",
+    "lightrag-hku>=1.4.9.11",
+    "nano-vectordb>=0.0.4.3",
+    "networkx>=3.6.1",
+    "nltk>=3.9.2",
+    "numpy>=1.26.4",
+    "openai>=2.16.0",
+    "pipmaster>=1.1.0",
+    "pydantic>=2.12.5",
+    "pypdf2>=3.0.1",
+    "python-docx>=1.2.0",
+    "python-dotenv>=1.2.1",
+    "python-pptx>=1.0.2",
+    "rouge>=1.0.1",
+    "sentence-transformers>=5.2.2",
+    "setuptools>=80.10.2",
+    "tenacity>=9.1.2",
+    "tiktoken>=0.12.0",
+    "tqdm>=4.67.1",
+    "transformers>=5.0.0",
+    "xxhash>=3.6.0",
 ]

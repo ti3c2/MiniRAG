@@ -163,8 +163,12 @@ class MiniRAG:
     # LLM
     llm_model_func: callable = None
     llm_model_name: str = (
-        "meta-llama/Llama-3.2-1B-Instruct"  #'meta-llama/Llama-3.2-1B'#'google/gemma-2-2b-it'
+        # "meta-llama/Llama-3.2-1B-Instruct"  #'meta-llama/Llama-3.2-1B'#'google/gemma-2-2b-it'
+        os.getenv("MINIRAG_LLM")
     )
+    if llm_model_name is None:
+        raise ValueError("Specify model by MINIRAG_LLM env variable")
+
     llm_model_max_token_size: int = 32768
     llm_model_max_async: int = 16
     llm_model_kwargs: dict = field(default_factory=dict)
@@ -385,7 +389,7 @@ class MiniRAG:
                 relationships_vdb=self.relationships_vdb,
                 global_config=asdict(self),
             )
- 
+
         await self._insert_done()
 
     async def apipeline_enqueue_documents(

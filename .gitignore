@@ -26,3 +26,9 @@ examples/output/
 *.ini
 build/
 minirag-venv/
+
+.env
+dataset
+LiHua-World*
+logs
+*.lock

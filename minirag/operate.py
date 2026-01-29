@@ -54,6 +54,28 @@ def chunking_by_token_size(
     return results
 
 
+def _coerce_json_object(value, loader):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            return _coerce_json_object(loader(value), loader)
+        except Exception:
+            return {}
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                return item
+    return {}
+
+
+def _parse_json_object(raw_text, loader):
+    try:
+        return _coerce_json_object(loader(raw_text), loader)
+    except Exception:
+        return {}
+
+
 async def _handle_entity_relation_summary(
     entity_or_relation_name: str,
     description: str,
@@ -426,10 +448,12 @@ async def local_query(
     json_text = locate_json_string_body_from_string(result)
 
     try:
-        keywords_data = json.loads(json_text)
+        keywords_data = _parse_json_object(json_text, json.loads)
+        if not keywords_data:
+            raise json.JSONDecodeError("Invalid JSON object", json_text, 0)
         keywords = keywords_data.get("low_level_keywords", [])
         keywords = ", ".join(keywords)
-    except json.JSONDecodeError:
+    except Exception:
         try:
             result = (
                 result.replace(kw_prompt[:-1], "")
@@ -439,7 +463,9 @@ async def local_query(
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
 
-            keywords_data = json.loads(result)
+            keywords_data = _parse_json_object(result, json.loads)
+            if not keywords_data:
+                raise json.JSONDecodeError("Invalid JSON object", result, 0)
             keywords = keywords_data.get("low_level_keywords", [])
             keywords = ", ".join(keywords)
         # Handle parsing error
@@ -693,7 +719,9 @@ async def global_query(
     json_text = locate_json_string_body_from_string(result)
 
     try:
-        keywords_data = json.loads(json_text)
+        keywords_data = _parse_json_object(json_text, json.loads)
+        if not keywords_data:
+            raise json.JSONDecodeError("Invalid JSON object", json_text, 0)
         keywords = keywords_data.get("high_level_keywords", [])
         keywords = ", ".join(keywords)
     except json.JSONDecodeError:
@@ -706,7 +734,9 @@ async def global_query(
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
 
-            keywords_data = json.loads(result)
+            keywords_data = _parse_json_object(result, json.loads)
+            if not keywords_data:
+                raise json.JSONDecodeError("Invalid JSON object", result, 0)
             keywords = keywords_data.get("high_level_keywords", [])
             keywords = ", ".join(keywords)
 
@@ -934,7 +964,9 @@ async def hybrid_query(
     result = await use_model_func(kw_prompt)
     json_text = locate_json_string_body_from_string(result)
     try:
-        keywords_data = json.loads(json_text)
+        keywords_data = _parse_json_object(json_text, json.loads)
+        if not keywords_data:
+            raise json.JSONDecodeError("Invalid JSON object", json_text, 0)
         hl_keywords = keywords_data.get("high_level_keywords", [])
         ll_keywords = keywords_data.get("low_level_keywords", [])
         hl_keywords = ", ".join(hl_keywords)
@@ -948,7 +980,9 @@ async def hybrid_query(
                 .strip()
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
-            keywords_data = json.loads(result)
+            keywords_data = _parse_json_object(result, json.loads)
+            if not keywords_data:
+                raise json.JSONDecodeError("Invalid JSON object", result, 0)
             hl_keywords = keywords_data.get("high_level_keywords", [])
             ll_keywords = keywords_data.get("low_level_keywords", [])
             hl_keywords = ", ".join(hl_keywords)
@@ -1425,12 +1459,14 @@ async def minirag_query(  # MiniRAG
     result = await use_model_func(kw_prompt)
 
     try:
-        keywords_data = json_repair.loads(result)
+        keywords_data = _parse_json_object(result, json_repair.loads)
+        if not keywords_data:
+            return PROMPTS["fail_response"]
 
         type_keywords = keywords_data.get("answer_type_keywords", [])
         entities_from_query = keywords_data.get("entities_from_query", [])[:5]
 
-    except json.JSONDecodeError:
+    except Exception:
         try:
             result = (
                 result.replace(kw_prompt[:-1], "")
@@ -1439,7 +1475,9 @@ async def minirag_query(  # MiniRAG
                 .strip()
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
-            keywords_data = json_repair.loads(result)
+            keywords_data = _parse_json_object(result, json_repair.loads)
+            if not keywords_data:
+                return PROMPTS["fail_response"]
             type_keywords = keywords_data.get("answer_type_keywords", [])
             entities_from_query = keywords_data.get("entities_from_query", [])[:5]
 

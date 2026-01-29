@@ -25,7 +25,7 @@ import argparse
 
 def get_args():
     parser = argparse.ArgumentParser(description="MiniRAG")
-    parser.add_argument("--model", type=str, default="PHI")
+    parser.add_argument("--model", type=str, default="Qwen/Qwen2.5-3B-Instruct")
     parser.add_argument("--outputpath", type=str, default="./logs/Default_output.csv")
     parser.add_argument("--workingdir", type=str, default="./LiHua-World")
     parser.add_argument("--datapath", type=str, default="./dataset/LiHua-World/data/")
@@ -39,17 +39,19 @@ def get_args():
 args = get_args()
 
 
-if args.model == "PHI":
-    LLM_MODEL = "microsoft/Phi-3.5-mini-instruct"
-elif args.model == "GLM":
-    LLM_MODEL = "THUDM/glm-edge-1.5b-chat"
-elif args.model == "MiniCPM":
-    LLM_MODEL = "openbmb/MiniCPM3-4B"
-elif args.model == "qwen":
-    LLM_MODEL = "Qwen/Qwen2.5-3B-Instruct"
-else:
-    print("Invalid model name")
-    exit(1)
+# if args.model == "PHI":
+#     LLM_MODEL = "microsoft/Phi-3.5-mini-instruct"
+# elif args.model == "GLM":
+#     LLM_MODEL = "THUDM/glm-edge-1.5b-chat"
+# elif args.model == "MiniCPM":
+#     LLM_MODEL = "openbmb/MiniCPM3-4B"
+# elif args.model == "qwen":
+#     LLM_MODEL = "Qwen/Qwen2.5-3B-Instruct"
+# else:
+#     print("Invalid model name")
+#     exit(1)
+
+LLM_MODEL = args.model
 
 WORKING_DIR = args.workingdir
 DATA_PATH = args.datapath

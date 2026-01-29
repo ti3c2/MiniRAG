@@ -1,5 +1,6 @@
 from minirag.llm.openai import (
     gpt_4o_mini_complete,
+    openai_custom_complete,
 )
 from minirag.llm.hf import (
     hf_embed,
