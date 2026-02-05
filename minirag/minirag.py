@@ -35,6 +35,8 @@ from .base import (
     DocStatus,
 )
 
+from src.settings import settings
+
 
 STORAGES = {
     "NetworkXStorage": ".kg.networkx_impl",
@@ -157,8 +159,8 @@ class MiniRAG:
     )
 
     embedding_func: EmbeddingFunc = None
-    embedding_batch_num: int = 32
-    embedding_func_max_async: int = 16
+    embedding_batch_num: int = settings.openai_emb_batch_size
+    embedding_func_max_async: int = settings.openai_emb_max_async
 
     # LLM
     llm_model_func: callable = None
@@ -170,7 +172,7 @@ class MiniRAG:
         raise ValueError("Specify model by MINIRAG_LLM env variable")
 
     llm_model_max_token_size: int = 32768
-    llm_model_max_async: int = 16
+    llm_model_max_async: int = settings.openai_llm_max_async
     llm_model_kwargs: dict = field(default_factory=dict)
 
     # storage
@@ -189,7 +191,7 @@ class MiniRAG:
     chunking_func: callable = chunking_by_token_size
     chunking_func_kwargs: dict = field(default_factory=dict)
 
-    max_parallel_insert: int = field(default=int(os.getenv("MAX_PARALLEL_INSERT", 2)))
+    max_parallel_insert: int = field(default=settings.max_parallel_insert)
 
     def __post_init__(self):
         log_file = os.path.join(self.working_dir, "minirag.log")

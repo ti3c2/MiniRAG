@@ -14,6 +14,7 @@ nltk
 numpy
 pipmaster
 pydantic
+pydantic-settings
 
 # File manipulation libraries
 PyPDF2

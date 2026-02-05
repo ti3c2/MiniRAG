@@ -50,6 +50,8 @@ Usage:
 
 import asyncio
 import os
+import sys
+from pathlib import Path
 from tqdm.asyncio import tqdm as tqdm_async
 from dataclasses import dataclass
 import numpy as np
@@ -70,6 +72,14 @@ from minirag.base import (
     BaseVectorStorage,
 )
 
+from src.settings import settings
+
+def _get_setting(name: str, default: bool) -> bool:
+    value = getattr(settings, name, None) if settings else None
+    if value is not None:
+        return bool(value)
+    return default
+
 
 @dataclass
 class NanoVectorDBStorage(BaseVectorStorage):
@@ -87,7 +97,37 @@ class NanoVectorDBStorage(BaseVectorStorage):
         )
         self._max_batch_size = self.global_config["embedding_batch_num"]
         self._client = NanoVectorDB(
-            self.embedding_func.embedding_dim, storage_file=self._client_file_name
+            settings.openai_embedding_dim, storage_file=self._client_file_name
+        )
+        self._ensure_embedding_dim_matches()
+
+    def _ensure_embedding_dim_matches(self) -> None:
+        storage = getattr(self._client, "_NanoVectorDB__storage", None)
+        if not isinstance(storage, dict):
+            return
+        matrix = storage.get("matrix")
+        if not isinstance(matrix, np.ndarray) or matrix.size == 0:
+            return
+        stored_dim = matrix.shape[1]
+        expected_dim = settings.openai_embedding_dim
+        if stored_dim == expected_dim:
+            return
+
+        reset_on_mismatch = _get_setting("vector_db_reset_on_dim_mismatch", False)
+        message = (
+            "Vector DB dimension mismatch "
+            f"(stored={stored_dim}, expected={expected_dim}) for {self._client_file_name}. "
+            "Use a new working_dir, delete the existing vdb file, or set "
+            "`vector_db_reset_on_dim_mismatch=True` in `src/settings.py` to auto-reset."
+        )
+        if not reset_on_mismatch:
+            raise ValueError(message)
+
+        backup_path = f"{self._client_file_name}.bak_{int(time.time())}"
+        logger.warning("%s Backing up to %s and recreating.", message, backup_path)
+        os.rename(self._client_file_name, backup_path)
+        self._client = NanoVectorDB(
+            expected_dim, storage_file=self._client_file_name
         )
 
     async def upsert(self, data: dict[str, dict]):

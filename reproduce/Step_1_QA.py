@@ -4,28 +4,25 @@
 
 import sys
 import os
+import asyncio
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 import csv
-from tqdm import trange
 from minirag import MiniRAG, QueryParam
 from minirag.llm import (
-    hf_model_complete,
-    hf_embed,
+    openai_custom_complete,
+    openai_embed,
 )
-from minirag.utils import EmbeddingFunc
-from transformers import AutoModel, AutoTokenizer
-
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+from src.settings import settings
 
 import argparse
 
 
 def get_args():
     parser = argparse.ArgumentParser(description="MiniRAG")
-    parser.add_argument("--model", type=str, default="Qwen/Qwen2.5-3B-Instruct")
+    parser.add_argument("--model", type=str, default=settings.openai_model)
     parser.add_argument("--outputpath", type=str, default="./logs/Default_output.csv")
     parser.add_argument("--workingdir", type=str, default="./LiHua-World")
     parser.add_argument("--datapath", type=str, default="./dataset/LiHua-World/data/")
@@ -66,19 +63,10 @@ if not os.path.exists(WORKING_DIR):
 
 rag = MiniRAG(
     working_dir=WORKING_DIR,
-    llm_model_func=hf_model_complete,
-    # llm_model_func=gpt_4o_mini_complete,
+    llm_model_func=openai_custom_complete,
     llm_model_max_token_size=200,
     llm_model_name=LLM_MODEL,
-    embedding_func=EmbeddingFunc(
-        embedding_dim=384,
-        max_token_size=1000,
-        func=lambda texts: hf_embed(
-            texts,
-            tokenizer=AutoTokenizer.from_pretrained(EMBEDDING_MODEL),
-            embed_model=AutoModel.from_pretrained(EMBEDDING_MODEL),
-        ),
-    ),
+    embedding_func=openai_embed,
 )
 
 # Now QA
@@ -91,7 +79,7 @@ with open(QUERY_PATH, mode="r", encoding="utf-8") as question_file:
         GA_LIST.append(row["Gold Answer"])
 
 
-def run_experiment(output_path):
+async def run_experiment(output_path):
     headers = ["Question", "Gold Answer", "minirag"]
 
     q_already = []
@@ -104,33 +92,38 @@ def run_experiment(output_path):
     row_count = len(q_already)
     print("row_count", row_count)
 
+    semaphore = asyncio.Semaphore(max(1, settings.max_parallel_qa))
+
+    async def _ask(question: str) -> str:
+        async with semaphore:
+            try:
+                answer = await rag.aquery(question, param=QueryParam(mode="mini"))
+                return answer.replace("\n", "").replace("\r", "")
+            except Exception as e:
+                print("Error in minirag_answer", e)
+                return "Error"
+
+    questions = QUESTION_LIST[row_count:]
+    gold_answers = GA_LIST[row_count:]
+
+    # Run all questions concurrently
+    tasks = [_ask(question) for question in questions]
+    results = await asyncio.gather(*tasks)
+
+    rows = [
+        [question, gold_answer, answer]
+        for question, gold_answer, answer in zip(questions, gold_answers, results)
+    ]
+
     with open(output_path, mode="a", newline="", encoding="utf-8") as log_file:
         writer = csv.writer(log_file)
         if row_count == 0:
             writer.writerow(headers)
-
-        for QUESTIONid in trange(row_count, len(QUESTION_LIST)):  #
-            QUESTION = QUESTION_LIST[QUESTIONid]
-            Gold_Answer = GA_LIST[QUESTIONid]
-            print()
-            print("QUESTION", QUESTION)
-            print("Gold_Answer", Gold_Answer)
-
-            try:
-                minirag_answer = (
-                    rag.query(QUESTION, param=QueryParam(mode="mini"))
-                    .replace("\n", "")
-                    .replace("\r", "")
-                )
-            except Exception as e:
-                print("Error in minirag_answer", e)
-                minirag_answer = "Error"
-
-            writer.writerow([QUESTION, Gold_Answer, minirag_answer])
+        writer.writerows(rows)
 
     print(f"Experiment data has been recorded in the file: {output_path}")
 
 
 # if __name__ == "__main__":
 
-run_experiment(OUTPUT_PATH)
+asyncio.run(run_experiment(OUTPUT_PATH))

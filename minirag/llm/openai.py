@@ -43,6 +43,7 @@ __status__ = "Production"
 
 import sys
 import os
+from pathlib import Path
 
 if sys.version_info < (3, 9):
     from typing import AsyncIterator
@@ -79,6 +80,20 @@ from typing import Union
 
 import httpx
 
+from transformers import AutoTokenizer
+import tiktoken
+
+from functools import lru_cache
+
+from src.settings import settings
+
+
+def _get_setting(name: str, default: str | None) -> str | None:
+    value = getattr(settings, name, None) if settings else None
+    if value is not None:
+        return value
+    return default
+
 
 @retry(
     stop=stop_after_attempt(3),
@@ -87,10 +102,10 @@ import httpx
         (RateLimitError, APIConnectionError, APITimeoutError)
     ),
 )
-
 class GPTKeywordExtractionFormat(BaseModel):
     high_level_keywords: List[str]
     low_level_keywords: List[str]
+
 
 async def openai_complete_if_cache(
     model,
@@ -103,11 +118,17 @@ async def openai_complete_if_cache(
 ) -> str:
     if api_key:
         os.environ["OPENAI_API_KEY"] = api_key
-    if base_url==None:
-        base_url = os.environ["OPENAI_API_BASE"]
+    api_key = (
+        api_key or os.getenv("OPENAI_API_KEY") or _get_setting("openai_api_key", None)
+    )
+    base_url = (
+        base_url
+        or os.getenv("OPENAI_API_BASE")
+        or _get_setting("openai_api_base", None)
+    )
     openai_async_client = AsyncOpenAI(
-        api_key=os.getenv("OPENAI_API_KEY"),
-        base_url=os.getenv("OPENAI_API_BASE"),
+        api_key=api_key,
+        base_url=base_url,
         http_client=(
             httpx.AsyncClient(proxy=os.getenv("PROXY_URL"))
             if os.getenv("OPENAI_USE_PROXY") == "1"
@@ -192,7 +213,6 @@ async def openai_custom_complete(
     )
 
 
-
 async def gpt_4o_complete(
     prompt, system_prompt=None, history_messages=[], keyword_extraction=False, **kwargs
 ) -> str:
@@ -239,6 +259,7 @@ async def nvidia_openai_complete(
         return locate_json_string_body_from_string(result)
     return result
 
+
 async def openrouter_openai_complete(
     prompt,
     system_prompt=None,
@@ -264,7 +285,55 @@ async def openrouter_openai_complete(
         return locate_json_string_body_from_string(result)
     return result
 
-@wrap_embedding_func_with_attrs(embedding_dim=1536, max_token_size=8192)
+
+@lru_cache
+def _get_tokenizer(emb_model: str) -> AutoTokenizer:
+    logger.info("Loading tokenizer for %s", emb_model)
+    return AutoTokenizer.from_pretrained(
+        emb_model,
+        use_fast=True,
+        trust_remote_code=True,
+    )
+
+
+def crop_text_to_max_tokens(
+    text: str,
+    emb_model: str = settings.openai_emb_model,
+    max_tokens: int | None = None,
+) -> str:
+    if "openai" in settings.openai_emb_api_base:
+        tok = tiktoken.encoding_for_model(emb_model)
+        max_tokens = max_tokens or 8192
+        n_special_tokens = len(tok.special_tokens_set)
+        ids = tok.encode(text)
+        max_tokens -= n_special_tokens
+        if len(ids) > max_tokens:
+            logger.info("Cropping text from %d to %d tokens", len(ids), max_tokens)
+            ids = ids[:max_tokens]
+        return tok.decode(ids)
+    else:
+        tok = _get_tokenizer(emb_model)
+        max_tokens = max_tokens or tok.model_max_length
+        # NOTE: Hard coded because tokenizer shows 512 tokens but it's 256
+        if emb_model == "sentence-transformers/all-MiniLM-L6-v2":
+            max_tokens = 256
+        n_special_tokens = tok.num_special_tokens_to_add(pair=False)
+        ids = tok.encode(
+            text,
+            truncation=True,
+            add_special_tokens=False,
+        )
+        max_tokens -= n_special_tokens
+        if len(ids) > max_tokens:
+            logger.info("Cropping text from %d to %d tokens", len(ids), max_tokens)
+            ids = ids[:max_tokens]
+        return tok.decode(ids, skip_special_tokens=True)
+
+
+@wrap_embedding_func_with_attrs(
+    embedding_dim=int(_get_setting("openai_embedding_dim", "1536") or 1536),
+    max_token_size=int(_get_setting("openai_embedding_max_tokens", "8192") or 8192),
+)
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=4, max=60),
@@ -274,17 +343,36 @@ async def openrouter_openai_complete(
 )
 async def openai_embed(
     texts: list[str],
-    model: str = "text-embedding-3-small",
+    model: str | None = None,
     base_url: str = None,
     api_key: str = None,
 ) -> np.ndarray:
     if api_key:
         os.environ["OPENAI_API_KEY"] = api_key
-
-    openai_async_client = (
-        AsyncOpenAI() if base_url is None else AsyncOpenAI(base_url=base_url)
+    api_key = (
+        api_key or settings.openai_api_key
     )
+    base_url = (
+        base_url
+        or settings.openai_emb_api_base
+    )
+    model = (
+        model
+        or settings.openai_emb_model
+    )
+    openai_async_client = AsyncOpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        http_client=(
+            httpx.AsyncClient(proxy=os.getenv("PROXY_URL"))
+            if os.getenv("OPENAI_USE_PROXY") == "1"
+            else None
+        ),
+    )
+    input_texts = [crop_text_to_max_tokens(t, model) for t in texts]
     response = await openai_async_client.embeddings.create(
-        model=model, input=texts, encoding_format="float"
+        model=model,
+        input=input_texts,
+        encoding_format="float",
     )
     return np.array([dp.embedding for dp in response.data])

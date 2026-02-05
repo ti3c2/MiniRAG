@@ -1,3 +1,10 @@
+dataset
+LiHua-World*
+logs
+*.lock
+results
+old-data
+
 __pycache__
 *.egg-info
 dickens/
@@ -28,7 +35,3 @@ build/
 minirag-venv/
 
 .env
-dataset
-LiHua-World*
-logs
-*.lock
