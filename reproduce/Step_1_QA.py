@@ -10,6 +10,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 import csv
+from tqdm.asyncio import tqdm_asyncio
 from minirag import MiniRAG, QueryParam
 from minirag.llm import (
     openai_custom_complete,
@@ -108,7 +109,7 @@ async def run_experiment(output_path):
 
     # Run all questions concurrently
     tasks = [_ask(question) for question in questions]
-    results = await asyncio.gather(*tasks)
+    results = await tqdm_asyncio.gather(*tasks, desc="Answering", unit="q")
 
     rows = [
         [question, gold_answer, answer]
