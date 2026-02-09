@@ -5,6 +5,7 @@ from typing import Any, TypedDict, Optional, Union, Literal, Generic, TypeVar
 import os
 import numpy as np
 from .utils import EmbeddingFunc
+from src.settings import settings
 
 TextChunkSchema = TypedDict(
     "TextChunkSchema",
@@ -22,7 +23,7 @@ class QueryParam:
     response_type: str = "Multiple Paragraphs"
     stream: bool = False
     # Number of top-k items to retrieve; corresponds to entities in "local" mode and relationships in "global" mode.
-    top_k: int = int(os.getenv("TOP_K", "60"))
+    top_k: int = int(settings.top_k)
     # Number of document chunks to retrieve.
     # top_n: int = 10
     # Number of tokens for the original chunks.
