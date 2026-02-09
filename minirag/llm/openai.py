@@ -145,9 +145,12 @@ async def openai_complete_if_cache(
 
     # 添加日志输出
     logger.debug("===== Query Input to LLM =====")
-    logger.debug(f"Query: {prompt}")
     logger.debug(f"System prompt: {system_prompt}")
+    logger.debug(f"Query: {prompt}")
     logger.debug("Full context:")
+    # print(f"System prompt: {system_prompt}")
+    # print(f"Query: {prompt}")
+    # print(f"Full context: {messages}")
     if "response_format" in kwargs:
         response = await openai_async_client.beta.chat.completions.parse(
             model=model, messages=messages, **kwargs
