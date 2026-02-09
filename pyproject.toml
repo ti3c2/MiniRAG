@@ -33,4 +33,9 @@ dependencies = [
     "tqdm>=4.67.1",
     "transformers>=5.0.0",
     "xxhash>=3.6.0",
+    "ragas==0.3.1",
+    "rapidfuzz>=3.14.3",
+    "requests>=2.32.5",
+    "rouge-score>=0.1.2",
+    "sacrebleu>=2.6.0",
 ]
