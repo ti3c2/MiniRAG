@@ -1300,10 +1300,13 @@ async def _build_mini_query_context(
     nodes_from_query_list = []
     ent_from_query_dict = {}
 
-    for ent in ent_from_query:
-        ent_from_query_dict[ent] = []
-        results_node = await entity_name_vdb.query(ent, top_k=query_param.top_k)
+    results = await asyncio.gather(*[
+            entity_name_vdb.query(ent, top_k=query_param.top_k)
+            for ent in ent_from_query
+        ]
+    )
 
+    for ent, results_node in zip(ent_from_query, results):
         nodes_from_query_list.append(results_node)
         ent_from_query_dict[ent] = [e["entity_name"] for e in results_node]
 
