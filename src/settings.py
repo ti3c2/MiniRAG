@@ -24,13 +24,21 @@ class Settings(BaseSettings):
 
     max_parallel_insert: int = 64
     max_parallel_qa: int = 64
+    qa_retry_attempts: int = 3
+    qa_retry_wait_min_seconds: float = 1.0
+    qa_retry_wait_max_seconds: float = 8.0
+    qa_skip_missing_context_rows: bool = True
     openai_emb_batch_size: int = 64
     reprocess_all_docs_on_insert: bool = False
 
     top_k: int = 10
 
     ragas_metrics: list[str] = [
+        "faithfulness",
         "nv_accuracy",
+        "nv_context_relevance",
+        "nv_response_groundedness",
+        "factual_correctness",
         "bleu_score",
         "rouge_score",
         "exact_match",
@@ -43,7 +51,7 @@ class Settings(BaseSettings):
     eval_embedding_model_api_base: str = openai_emb_api_base
     ragas_max_workers: int = 128
     ragas_max_retries: int = 5
-    ragas_timeout: int = 600
+    ragas_timeout: int = 1200
     ragas_batch_size: int | None = None
 
     ragas_max_evals: int = 0

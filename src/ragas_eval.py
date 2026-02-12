@@ -22,6 +22,7 @@ logger.setLevel(logging.INFO)
 class RagResponse(BaseModel):
     query: str
     answer: str
+    retrieved_contexts: List[str] = Field(default_factory=list)
 
 
 class GroundTruthItem(BaseModel):
@@ -133,8 +134,9 @@ async def evaluate_with_ragas(
         sample = SingleTurnSample(
             user_input=rag_response.query,
             response=rag_response.answer,
-            reference_contexts=ground_truth.chunk_texts,
             reference=ground_truth.answer,
+            reference_contexts=ground_truth.chunk_texts,
+            retrieved_contexts=rag_response.retrieved_contexts,
         )
         if sample is not None:
             ragas_samples.append(sample)
@@ -302,16 +304,21 @@ async def run_eval(
     rag_responses_file: str,
     results_dir: str | None = None,
 ) -> tuple[Dict[str, float], Path]:
-    df_responses = pd.read_csv(rag_responses_file)
+    eval_columns = ["entities", "relationships", "sources"]
+    df_responses = pd.read_csv(
+        rag_responses_file,
+        converters={col: pd.eval for col in eval_columns},
+    )
     if settings.ragas_max_evals > 0:
         df_responses = df_responses.head(settings.ragas_max_evals)
         logger.info(f"Using {len(df_responses)} samples for ragas evaluation")
 
-    answer_column = df_responses.columns[-1]
+    answer_column = df_responses.columns[2]
     rag_responses = [
         RagResponse(
             query=row["Question"],
             answer=row[answer_column],
+            retrieved_contexts=row["entities"] + row["relationships"] + row["sources"],
         )
         for _, row in df_responses.iterrows()
     ]
@@ -320,7 +327,6 @@ async def run_eval(
         GroundTruthItem(
             query=row["Question"],
             answer=row["Gold Answer"],
-            chunk_texts=[row[answer_column]],
         )
         for _, row in df_responses.iterrows()
     ]

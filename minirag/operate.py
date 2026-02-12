@@ -1,10 +1,12 @@
 import asyncio
+import io
 import json
 import re
 from typing import Union
 from collections import Counter, defaultdict
 import warnings
 import json_repair
+import pandas as pd
 
 from .utils import (
     list_of_list_to_csv,
@@ -31,6 +33,8 @@ from .base import (
     QueryParam,
 )
 from .prompt import GRAPH_FIELD_SEP, PROMPTS
+
+from pydantic import BaseModel, Field
 
 
 def chunking_by_token_size(
@@ -418,9 +422,12 @@ async def extract_entities(
                 "src_id": dp["src_id"],
                 "tgt_id": dp["tgt_id"],
                 "content": dp["keywords"]
-                + " " + dp["src_id"]
-                + " " + dp["tgt_id"]
-                + " " + dp["description"],
+                + " "
+                + dp["src_id"]
+                + " "
+                + dp["tgt_id"]
+                + " "
+                + dp["description"],
             }
             for dp in all_relationships_data
         }
@@ -1283,6 +1290,13 @@ def kwd2chunk(ent_from_query_dict, chunks_ids, chunk_nums):
     return final_chunk_id
 
 
+class MiniRagQueryContext(BaseModel):
+    context: str = Field(default="")
+    entities: list[str] = Field(default_factory=list)
+    relationships: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+
+
 async def _build_mini_query_context(
     ent_from_query,
     type_keywords,
@@ -1295,15 +1309,14 @@ async def _build_mini_query_context(
     text_chunks_db: BaseKVStorage[TextChunkSchema],
     embedder,
     query_param: QueryParam,
-):
+) -> MiniRagQueryContext:
+
     imp_ents = []
     nodes_from_query_list = []
     ent_from_query_dict = {}
 
-    results = await asyncio.gather(*[
-            entity_name_vdb.query(ent, top_k=query_param.top_k)
-            for ent in ent_from_query
-        ]
+    results = await asyncio.gather(
+        *[entity_name_vdb.query(ent, top_k=query_param.top_k) for ent in ent_from_query]
     )
 
     for ent, results_node in zip(ent_from_query, results):
@@ -1323,9 +1336,9 @@ async def _build_mini_query_context(
             **candidate_reasoning_path_new,
         }
     for key in candidate_reasoning_path.keys():
-        candidate_reasoning_path[key][
-            "Path"
-        ] = await knowledge_graph_inst.get_neighbors_within_k_hops(key, 2)
+        candidate_reasoning_path[key]["Path"] = (
+            await knowledge_graph_inst.get_neighbors_within_k_hops(key, 2)
+        )
         imp_ents.append(key)
 
     short_path_entries = {
@@ -1431,7 +1444,10 @@ async def _build_mini_query_context(
             text_units_section_list.append([i, t["content"]])
     text_units_context = list_of_list_to_csv(text_units_section_list)
 
-    return f"""
+    context = MiniRagQueryContext(
+        entities=[f"{t[0]}: {t[2]}" for t in entites_section_list[1:]],
+        sources=[t[1] for t in text_units_section_list[1:]],
+        context=f"""
 -----Entities-----
 ```csv
 {entities_context}
@@ -1440,7 +1456,9 @@ async def _build_mini_query_context(
 ```csv
 {text_units_context}
 ```
-"""
+""",
+)
+    return context
 
 
 async def minirag_query(  # MiniRAG
@@ -1454,7 +1472,7 @@ async def minirag_query(  # MiniRAG
     embedder,
     query_param: QueryParam,
     global_config: dict,
-) -> str:
+) -> tuple[str, MiniRagQueryContext]:
     use_model_func = global_config["llm_model_func"]
     kw_prompt_temp = PROMPTS["minirag_query2kwd"]
     TYPE_POOL, TYPE_POOL_w_CASE = await knowledge_graph_inst.get_types()
@@ -1489,7 +1507,7 @@ async def minirag_query(  # MiniRAG
             print(f"JSON parsing error: {e}")
             return PROMPTS["fail_response"]
 
-    context = await _build_mini_query_context(
+    context_obj = await _build_mini_query_context(
         entities_from_query,
         type_keywords,
         query,
@@ -1502,6 +1520,7 @@ async def minirag_query(  # MiniRAG
         embedder,
         query_param,
     )
+    context = context_obj.context
 
     if query_param.only_need_context:
         return context
@@ -1517,4 +1536,4 @@ async def minirag_query(  # MiniRAG
         system_prompt=sys_prompt,
     )
 
-    return response
+    return response, context_obj

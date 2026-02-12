@@ -552,7 +552,7 @@ class MiniRAG:
                 asdict(self),
             )
         elif param.mode == "mini":
-            response = await minirag_query(
+            response, context_obj = await minirag_query(
                 query,
                 self.chunk_entity_relation_graph,
                 self.entities_vdb,
@@ -575,7 +575,7 @@ class MiniRAG:
         else:
             raise ValueError(f"Unknown mode {param.mode}")
         await self._query_done()
-        return response
+        return response, context_obj
 
     async def _query_done(self):
         tasks = []

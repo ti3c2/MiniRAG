@@ -4,6 +4,7 @@ logs
 *.lock
 results
 old-data
+notebooks
 
 __pycache__
 *.egg-info
