@@ -10,20 +10,17 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from minirag import MiniRAG
 from minirag.llm import (
-    gpt_4o_mini_complete,
-    hf_embed,
+    openai_custom_complete,
+    openai_embed,
 )
-from minirag.utils import EmbeddingFunc
-from transformers import AutoModel, AutoTokenizer
-
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+from src.settings import settings
 
 import argparse
 
 
 def get_args():
-    parser = argparse.ArgumentParser(description="MiniRAG")
-    parser.add_argument("--model", type=str, default="PHI")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", type=str, default="Qwen/Qwen2.5-32B-Instruct")
     parser.add_argument("--outputpath", type=str, default="./logs/Default_output.csv")
     parser.add_argument("--workingdir", type=str, default="./LiHua-World")
     parser.add_argument("--datapath", type=str, default="./dataset/LiHua-World/data/")
@@ -33,22 +30,21 @@ def get_args():
     args = parser.parse_args()
     return args
 
-
 args = get_args()
 
+# args = (
+#     argparse.ArgumentParser(description="microsoft/Phi-3.5-mini-instruct")
+#     .add_argument("--model", type=str, default="PHI")
+#     .add_argument("--outputpath", type=str, default="./logs/Default_output.csv")
+#     .add_argument("--workingdir", type=str, default="./LiHua-World")
+#     .add_argument("--datapath", type=str, default="./dataset/LiHua-World/data/")
+#     .add_argument(
+#         "--querypath", type=str, default="./dataset/LiHua-World/qa/query_set.csv"
+#     )
+#     .parse_args()
+# )
 
-if args.model == "PHI":
-    LLM_MODEL = "microsoft/Phi-3.5-mini-instruct"
-elif args.model == "GLM":
-    LLM_MODEL = "THUDM/glm-edge-1.5b-chat"
-elif args.model == "MiniCPM":
-    LLM_MODEL = "openbmb/MiniCPM3-4B"
-elif args.model == "qwen":
-    LLM_MODEL = "Qwen/Qwen2.5-3B-Instruct"
-else:
-    print("Invalid model name")
-    exit(1)
-
+LLM_MODEL = args.model
 WORKING_DIR = args.workingdir
 DATA_PATH = args.datapath
 QUERY_PATH = args.querypath
@@ -56,25 +52,17 @@ OUTPUT_PATH = args.outputpath
 print("USING LLM:", LLM_MODEL)
 print("USING WORKING DIR:", WORKING_DIR)
 
-
 if not os.path.exists(WORKING_DIR):
     os.mkdir(WORKING_DIR)
 
 rag = MiniRAG(
     working_dir=WORKING_DIR,
-    # llm_model_func=hf_model_complete,
-    llm_model_func=gpt_4o_mini_complete,
+    llm_model_func=openai_custom_complete,
     llm_model_max_token_size=200,
     llm_model_name=LLM_MODEL,
-    embedding_func=EmbeddingFunc(
-        embedding_dim=384,
-        max_token_size=1000,
-        func=lambda texts: hf_embed(
-            texts,
-            tokenizer=AutoTokenizer.from_pretrained(EMBEDDING_MODEL),
-            embed_model=AutoModel.from_pretrained(EMBEDDING_MODEL),
-        ),
-    ),
+    llm_model_max_async=settings.openai_llm_max_async,
+    embedding_func=openai_embed,
+    embedding_func_max_async=settings.openai_emb_max_async,
 )
 
 
@@ -89,8 +77,11 @@ def find_txt_files(root_path):
 
 
 WEEK_LIST = find_txt_files(DATA_PATH)
-for WEEK in WEEK_LIST:
-    id = WEEK_LIST.index(WEEK)
-    print(f"{id}/{len(WEEK_LIST)}")
-    with open(WEEK) as f:
-        rag.insert(f.read())
+contents = []
+for idx, week_path in enumerate(WEEK_LIST):
+    print(f"{idx}/{len(WEEK_LIST)}")
+    with open(week_path) as f:
+        contents.append(f.read())
+
+if contents:
+    rag.insert(contents)

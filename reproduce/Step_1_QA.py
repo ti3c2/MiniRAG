@@ -4,34 +4,47 @@
 
 import sys
 import os
+import asyncio
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 import csv
-from tqdm import trange
-from minirag import MiniRAG, QueryParam
-from minirag.llm import (
-    hf_model_complete,
-    hf_embed,
-)
-from minirag.utils import EmbeddingFunc
-from transformers import AutoModel, AutoTokenizer
+import logging
 
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+import pandas as pd
+from pydantic import BaseModel
+from tenacity import retry, stop_after_attempt, wait_exponential
+from tqdm.asyncio import tqdm_asyncio
+from minirag import MiniRAG, QueryParam
+from minirag.operate import MiniRagQueryContext
+from minirag.llm import (
+    openai_custom_complete,
+    openai_embed,
+)
+from src.settings import settings
 
 import argparse
+
+logger = logging.getLogger(__name__)
+
+
+class QAQueryResult(BaseModel):
+    answer: str
+    context_obj: MiniRagQueryContext | None = None
+    error: str | None = None
 
 
 def get_args():
     parser = argparse.ArgumentParser(description="MiniRAG")
-    parser.add_argument("--model", type=str, default="PHI")
+    parser.add_argument("--model", type=str, default=settings.openai_model)
     parser.add_argument("--outputpath", type=str, default="./logs/Default_output.csv")
     parser.add_argument("--workingdir", type=str, default="./LiHua-World")
     parser.add_argument("--datapath", type=str, default="./dataset/LiHua-World/data/")
     parser.add_argument(
         "--querypath", type=str, default="./dataset/LiHua-World/qa/query_set.csv"
     )
+    parser.add_argument("--maxparallel", type=int, default=settings.max_parallel_qa)
     args = parser.parse_args()
     return args
 
@@ -39,17 +52,19 @@ def get_args():
 args = get_args()
 
 
-if args.model == "PHI":
-    LLM_MODEL = "microsoft/Phi-3.5-mini-instruct"
-elif args.model == "GLM":
-    LLM_MODEL = "THUDM/glm-edge-1.5b-chat"
-elif args.model == "MiniCPM":
-    LLM_MODEL = "openbmb/MiniCPM3-4B"
-elif args.model == "qwen":
-    LLM_MODEL = "Qwen/Qwen2.5-3B-Instruct"
-else:
-    print("Invalid model name")
-    exit(1)
+# if args.model == "PHI":
+#     LLM_MODEL = "microsoft/Phi-3.5-mini-instruct"
+# elif args.model == "GLM":
+#     LLM_MODEL = "THUDM/glm-edge-1.5b-chat"
+# elif args.model == "MiniCPM":
+#     LLM_MODEL = "openbmb/MiniCPM3-4B"
+# elif args.model == "qwen":
+#     LLM_MODEL = "Qwen/Qwen2.5-3B-Instruct"
+# else:
+#     print("Invalid model name")
+#     exit(1)
+
+LLM_MODEL = args.model
 
 WORKING_DIR = args.workingdir
 DATA_PATH = args.datapath
@@ -64,19 +79,10 @@ if not os.path.exists(WORKING_DIR):
 
 rag = MiniRAG(
     working_dir=WORKING_DIR,
-    llm_model_func=hf_model_complete,
-    # llm_model_func=gpt_4o_mini_complete,
+    llm_model_func=openai_custom_complete,
     llm_model_max_token_size=200,
     llm_model_name=LLM_MODEL,
-    embedding_func=EmbeddingFunc(
-        embedding_dim=384,
-        max_token_size=1000,
-        func=lambda texts: hf_embed(
-            texts,
-            tokenizer=AutoTokenizer.from_pretrained(EMBEDDING_MODEL),
-            embed_model=AutoModel.from_pretrained(EMBEDDING_MODEL),
-        ),
-    ),
+    embedding_func=openai_embed,
 )
 
 # Now QA
@@ -89,8 +95,8 @@ with open(QUERY_PATH, mode="r", encoding="utf-8") as question_file:
         GA_LIST.append(row["Gold Answer"])
 
 
-def run_experiment(output_path):
-    headers = ["Question", "Gold Answer", "minirag"]
+async def run_experiment(output_path):
+    headers = ["Question", "Gold Answer", "minirag", "entities", "relationships", "sources"]
 
     q_already = []
     if os.path.exists(output_path):
@@ -102,33 +108,74 @@ def run_experiment(output_path):
     row_count = len(q_already)
     print("row_count", row_count)
 
-    with open(output_path, mode="a", newline="", encoding="utf-8") as log_file:
-        writer = csv.writer(log_file)
-        if row_count == 0:
-            writer.writerow(headers)
+    semaphore = asyncio.Semaphore(max(1, args.maxparallel))
 
-        for QUESTIONid in trange(row_count, len(QUESTION_LIST)):  #
-            QUESTION = QUESTION_LIST[QUESTIONid]
-            Gold_Answer = GA_LIST[QUESTIONid]
-            print()
-            print("QUESTION", QUESTION)
-            print("Gold_Answer", Gold_Answer)
+    @retry(
+        stop=stop_after_attempt(max(1, settings.qa_retry_attempts)),
+        wait=wait_exponential(
+            min=settings.qa_retry_wait_min_seconds,
+            max=settings.qa_retry_wait_max_seconds,
+        ),
+        reraise=True,
+    )
+    async def _ask_with_retry(question: str) -> tuple[str, MiniRagQueryContext]:
+        answer, context_obj = await rag.aquery(question, param=QueryParam(mode="mini"))
+        if context_obj is None:
+            raise ValueError("MiniRAG returned no context object")
+        return answer.replace("\n", "").replace("\r", ""), context_obj
 
+    async def _ask(question: str) -> QAQueryResult:
+        async with semaphore:
             try:
-                minirag_answer = (
-                    rag.query(QUESTION, param=QueryParam(mode="mini"))
-                    .replace("\n", "")
-                    .replace("\r", "")
-                )
+                answer, context_obj = await _ask_with_retry(question)
+                return QAQueryResult(answer=answer, context_obj=context_obj)
             except Exception as e:
-                print("Error in minirag_answer", e)
-                minirag_answer = "Error"
+                logger.exception("Error in minirag_answer for question: %s", question)
+                return QAQueryResult(answer="Error", context_obj=None, error=str(e))
 
-            writer.writerow([QUESTION, Gold_Answer, minirag_answer])
+    questions = QUESTION_LIST[row_count:]
+    gold_answers = GA_LIST[row_count:]
+
+    # Run all questions concurrently
+    tasks = [_ask(question) for question in questions]
+    results = await tqdm_asyncio.gather(*tasks, desc="Answering", unit="q")
+
+    rows = []
+    failed_context_count = 0
+    for question, gold_answer, result in zip(questions, gold_answers, results):
+        if result.context_obj is None:
+            failed_context_count += 1
+            if settings.qa_skip_missing_context_rows:
+                continue
+            rows.append([question, gold_answer, result.answer, [], [], []])
+            continue
+        rows.append(
+            [
+                question,
+                gold_answer,
+                result.answer,
+                result.context_obj.entities,
+                result.context_obj.relationships,
+                result.context_obj.sources,
+            ]
+        )
+    if failed_context_count:
+        print(
+            f"Questions without context after retries: {failed_context_count}/{len(results)}"
+        )
+
+    df_new = pd.DataFrame(rows, columns=headers)
+    df_new.to_csv(
+        output_path,
+        mode="a",
+        header=row_count == 0,
+        index=False,
+        encoding="utf-8",
+    )
 
     print(f"Experiment data has been recorded in the file: {output_path}")
 
 
 # if __name__ == "__main__":
 
-run_experiment(OUTPUT_PATH)
+asyncio.run(run_experiment(OUTPUT_PATH))

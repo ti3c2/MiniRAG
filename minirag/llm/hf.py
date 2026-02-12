@@ -82,6 +82,10 @@ def initialize_hf_model(model_name):
     hf_model = AutoModelForCausalLM.from_pretrained(
         model_name, device_map="auto", trust_remote_code=True
     )
+    # Disable KV cache to avoid DynamicCache compatibility issues across versions.
+    hf_model.config.use_cache = False
+    if hasattr(hf_model, "generation_config"):
+        hf_model.generation_config.use_cache = False
     if hf_tokenizer.pad_token is None:
         hf_tokenizer.pad_token = hf_tokenizer.eos_token
 
@@ -148,7 +152,11 @@ async def hf_model_if_cache(
     ).to("cuda")
     inputs = {k: v.to(hf_model.device) for k, v in input_ids.items()}
     output = hf_model.generate(
-        **input_ids, max_new_tokens=512, num_return_sequences=1, early_stopping=True
+        **input_ids,
+        max_new_tokens=512,
+        num_return_sequences=1,
+        early_stopping=True,
+        use_cache=False,
     )
     response_text = hf_tokenizer.decode(
         output[0][len(inputs["input_ids"][0]) :], skip_special_tokens=True

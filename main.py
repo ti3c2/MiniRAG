@@ -4,14 +4,10 @@
 
 import os
 from minirag import MiniRAG, QueryParam
-from minirag.llm.hf import (
-    hf_model_complete,
-    hf_embed,
+from minirag.llm import (
+    openai_complete,
+    openai_embed,
 )
-from minirag.utils import EmbeddingFunc
-from transformers import AutoModel, AutoTokenizer
-
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 import argparse
 
@@ -57,18 +53,10 @@ if not os.path.exists(WORKING_DIR):
 
 rag = MiniRAG(
     working_dir=WORKING_DIR,
-    llm_model_func=hf_model_complete,
+    llm_model_func=openai_complete,
     llm_model_max_token_size=200,
     llm_model_name=LLM_MODEL,
-    embedding_func=EmbeddingFunc(
-        embedding_dim=384,
-        max_token_size=1000,
-        func=lambda texts: hf_embed(
-            texts,
-            tokenizer=AutoTokenizer.from_pretrained(EMBEDDING_MODEL),
-            embed_model=AutoModel.from_pretrained(EMBEDDING_MODEL),
-        ),
-    ),
+    embedding_func=openai_embed,
 )
 
 

@@ -35,6 +35,8 @@ from .base import (
     DocStatus,
 )
 
+from src.settings import settings
+
 
 STORAGES = {
     "NetworkXStorage": ".kg.networkx_impl",
@@ -157,16 +159,20 @@ class MiniRAG:
     )
 
     embedding_func: EmbeddingFunc = None
-    embedding_batch_num: int = 32
-    embedding_func_max_async: int = 16
+    embedding_batch_num: int = settings.openai_emb_batch_size
+    embedding_func_max_async: int = settings.openai_emb_max_async
 
     # LLM
     llm_model_func: callable = None
     llm_model_name: str = (
-        "meta-llama/Llama-3.2-1B-Instruct"  #'meta-llama/Llama-3.2-1B'#'google/gemma-2-2b-it'
+        # "meta-llama/Llama-3.2-1B-Instruct"  #'meta-llama/Llama-3.2-1B'#'google/gemma-2-2b-it'
+        os.getenv("MINIRAG_LLM")
     )
+    if llm_model_name is None:
+        raise ValueError("Specify model by MINIRAG_LLM env variable")
+
     llm_model_max_token_size: int = 32768
-    llm_model_max_async: int = 16
+    llm_model_max_async: int = settings.openai_llm_max_async
     llm_model_kwargs: dict = field(default_factory=dict)
 
     # storage
@@ -185,7 +191,7 @@ class MiniRAG:
     chunking_func: callable = chunking_by_token_size
     chunking_func_kwargs: dict = field(default_factory=dict)
 
-    max_parallel_insert: int = field(default=int(os.getenv("MAX_PARALLEL_INSERT", 2)))
+    max_parallel_insert: int = field(default=settings.max_parallel_insert)
 
     def __post_init__(self):
         log_file = os.path.join(self.working_dir, "minirag.log")
@@ -385,7 +391,7 @@ class MiniRAG:
                 relationships_vdb=self.relationships_vdb,
                 global_config=asdict(self),
             )
- 
+
         await self._insert_done()
 
     async def apipeline_enqueue_documents(
@@ -546,7 +552,7 @@ class MiniRAG:
                 asdict(self),
             )
         elif param.mode == "mini":
-            response = await minirag_query(
+            response, context_obj = await minirag_query(
                 query,
                 self.chunk_entity_relation_graph,
                 self.entities_vdb,
@@ -569,7 +575,7 @@ class MiniRAG:
         else:
             raise ValueError(f"Unknown mode {param.mode}")
         await self._query_done()
-        return response
+        return response, context_obj
 
     async def _query_done(self):
         tasks = []

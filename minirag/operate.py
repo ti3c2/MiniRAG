@@ -1,10 +1,12 @@
 import asyncio
+import io
 import json
 import re
 from typing import Union
 from collections import Counter, defaultdict
 import warnings
 import json_repair
+import pandas as pd
 
 from .utils import (
     list_of_list_to_csv,
@@ -32,6 +34,8 @@ from .base import (
 )
 from .prompt import GRAPH_FIELD_SEP, PROMPTS
 
+from pydantic import BaseModel, Field
+
 
 def chunking_by_token_size(
     content: str, overlap_token_size=128, max_token_size=1024, tiktoken_model="gpt-4o"
@@ -52,6 +56,28 @@ def chunking_by_token_size(
             }
         )
     return results
+
+
+def _coerce_json_object(value, loader):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            return _coerce_json_object(loader(value), loader)
+        except Exception:
+            return {}
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                return item
+    return {}
+
+
+def _parse_json_object(raw_text, loader):
+    try:
+        return _coerce_json_object(loader(raw_text), loader)
+    except Exception:
+        return {}
 
 
 async def _handle_entity_relation_summary(
@@ -396,9 +422,12 @@ async def extract_entities(
                 "src_id": dp["src_id"],
                 "tgt_id": dp["tgt_id"],
                 "content": dp["keywords"]
-                + " " + dp["src_id"]
-                + " " + dp["tgt_id"]
-                + " " + dp["description"],
+                + " "
+                + dp["src_id"]
+                + " "
+                + dp["tgt_id"]
+                + " "
+                + dp["description"],
             }
             for dp in all_relationships_data
         }
@@ -426,10 +455,12 @@ async def local_query(
     json_text = locate_json_string_body_from_string(result)
 
     try:
-        keywords_data = json.loads(json_text)
+        keywords_data = _parse_json_object(json_text, json.loads)
+        if not keywords_data:
+            raise json.JSONDecodeError("Invalid JSON object", json_text, 0)
         keywords = keywords_data.get("low_level_keywords", [])
         keywords = ", ".join(keywords)
-    except json.JSONDecodeError:
+    except Exception:
         try:
             result = (
                 result.replace(kw_prompt[:-1], "")
@@ -439,7 +470,9 @@ async def local_query(
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
 
-            keywords_data = json.loads(result)
+            keywords_data = _parse_json_object(result, json.loads)
+            if not keywords_data:
+                raise json.JSONDecodeError("Invalid JSON object", result, 0)
             keywords = keywords_data.get("low_level_keywords", [])
             keywords = ", ".join(keywords)
         # Handle parsing error
@@ -693,7 +726,9 @@ async def global_query(
     json_text = locate_json_string_body_from_string(result)
 
     try:
-        keywords_data = json.loads(json_text)
+        keywords_data = _parse_json_object(json_text, json.loads)
+        if not keywords_data:
+            raise json.JSONDecodeError("Invalid JSON object", json_text, 0)
         keywords = keywords_data.get("high_level_keywords", [])
         keywords = ", ".join(keywords)
     except json.JSONDecodeError:
@@ -706,7 +741,9 @@ async def global_query(
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
 
-            keywords_data = json.loads(result)
+            keywords_data = _parse_json_object(result, json.loads)
+            if not keywords_data:
+                raise json.JSONDecodeError("Invalid JSON object", result, 0)
             keywords = keywords_data.get("high_level_keywords", [])
             keywords = ", ".join(keywords)
 
@@ -934,7 +971,9 @@ async def hybrid_query(
     result = await use_model_func(kw_prompt)
     json_text = locate_json_string_body_from_string(result)
     try:
-        keywords_data = json.loads(json_text)
+        keywords_data = _parse_json_object(json_text, json.loads)
+        if not keywords_data:
+            raise json.JSONDecodeError("Invalid JSON object", json_text, 0)
         hl_keywords = keywords_data.get("high_level_keywords", [])
         ll_keywords = keywords_data.get("low_level_keywords", [])
         hl_keywords = ", ".join(hl_keywords)
@@ -948,7 +987,9 @@ async def hybrid_query(
                 .strip()
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
-            keywords_data = json.loads(result)
+            keywords_data = _parse_json_object(result, json.loads)
+            if not keywords_data:
+                raise json.JSONDecodeError("Invalid JSON object", result, 0)
             hl_keywords = keywords_data.get("high_level_keywords", [])
             ll_keywords = keywords_data.get("low_level_keywords", [])
             hl_keywords = ", ".join(hl_keywords)
@@ -1249,6 +1290,13 @@ def kwd2chunk(ent_from_query_dict, chunks_ids, chunk_nums):
     return final_chunk_id
 
 
+class MiniRagQueryContext(BaseModel):
+    context: str = Field(default="")
+    entities: list[str] = Field(default_factory=list)
+    relationships: list[str] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+
+
 async def _build_mini_query_context(
     ent_from_query,
     type_keywords,
@@ -1261,15 +1309,17 @@ async def _build_mini_query_context(
     text_chunks_db: BaseKVStorage[TextChunkSchema],
     embedder,
     query_param: QueryParam,
-):
+) -> MiniRagQueryContext:
+
     imp_ents = []
     nodes_from_query_list = []
     ent_from_query_dict = {}
 
-    for ent in ent_from_query:
-        ent_from_query_dict[ent] = []
-        results_node = await entity_name_vdb.query(ent, top_k=query_param.top_k)
+    results = await asyncio.gather(
+        *[entity_name_vdb.query(ent, top_k=query_param.top_k) for ent in ent_from_query]
+    )
 
+    for ent, results_node in zip(ent_from_query, results):
         nodes_from_query_list.append(results_node)
         ent_from_query_dict[ent] = [e["entity_name"] for e in results_node]
 
@@ -1286,9 +1336,9 @@ async def _build_mini_query_context(
             **candidate_reasoning_path_new,
         }
     for key in candidate_reasoning_path.keys():
-        candidate_reasoning_path[key][
-            "Path"
-        ] = await knowledge_graph_inst.get_neighbors_within_k_hops(key, 2)
+        candidate_reasoning_path[key]["Path"] = (
+            await knowledge_graph_inst.get_neighbors_within_k_hops(key, 2)
+        )
         imp_ents.append(key)
 
     short_path_entries = {
@@ -1394,7 +1444,10 @@ async def _build_mini_query_context(
             text_units_section_list.append([i, t["content"]])
     text_units_context = list_of_list_to_csv(text_units_section_list)
 
-    return f"""
+    context = MiniRagQueryContext(
+        entities=[f"{t[0]}: {t[2]}" for t in entites_section_list[1:]],
+        sources=[t[1] for t in text_units_section_list[1:]],
+        context=f"""
 -----Entities-----
 ```csv
 {entities_context}
@@ -1403,7 +1456,9 @@ async def _build_mini_query_context(
 ```csv
 {text_units_context}
 ```
-"""
+""",
+)
+    return context
 
 
 async def minirag_query(  # MiniRAG
@@ -1417,7 +1472,7 @@ async def minirag_query(  # MiniRAG
     embedder,
     query_param: QueryParam,
     global_config: dict,
-) -> str:
+) -> tuple[str, MiniRagQueryContext]:
     use_model_func = global_config["llm_model_func"]
     kw_prompt_temp = PROMPTS["minirag_query2kwd"]
     TYPE_POOL, TYPE_POOL_w_CASE = await knowledge_graph_inst.get_types()
@@ -1425,12 +1480,14 @@ async def minirag_query(  # MiniRAG
     result = await use_model_func(kw_prompt)
 
     try:
-        keywords_data = json_repair.loads(result)
+        keywords_data = _parse_json_object(result, json_repair.loads)
+        if not keywords_data:
+            return PROMPTS["fail_response"]
 
         type_keywords = keywords_data.get("answer_type_keywords", [])
         entities_from_query = keywords_data.get("entities_from_query", [])[:5]
 
-    except json.JSONDecodeError:
+    except Exception:
         try:
             result = (
                 result.replace(kw_prompt[:-1], "")
@@ -1439,7 +1496,9 @@ async def minirag_query(  # MiniRAG
                 .strip()
             )
             result = "{" + result.split("{")[1].split("}")[0] + "}"
-            keywords_data = json_repair.loads(result)
+            keywords_data = _parse_json_object(result, json_repair.loads)
+            if not keywords_data:
+                return PROMPTS["fail_response"]
             type_keywords = keywords_data.get("answer_type_keywords", [])
             entities_from_query = keywords_data.get("entities_from_query", [])[:5]
 
@@ -1448,7 +1507,7 @@ async def minirag_query(  # MiniRAG
             print(f"JSON parsing error: {e}")
             return PROMPTS["fail_response"]
 
-    context = await _build_mini_query_context(
+    context_obj = await _build_mini_query_context(
         entities_from_query,
         type_keywords,
         query,
@@ -1461,6 +1520,7 @@ async def minirag_query(  # MiniRAG
         embedder,
         query_param,
     )
+    context = context_obj.context
 
     if query_param.only_need_context:
         return context
@@ -1476,4 +1536,4 @@ async def minirag_query(  # MiniRAG
         system_prompt=sys_prompt,
     )
 
-    return response
+    return response, context_obj
